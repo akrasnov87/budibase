@@ -77,6 +77,51 @@ const stripUsers = (users: (User | StrippedUser)[]): StrippedUser[] => {
   }))
 }
 
+type FullSearchUsersResponse = Omit<SearchUsersResponse, "data"> & {
+  data: User[]
+}
+
+const projectSearchUser = (user: User): User => ({
+  _id: user._id,
+  _rev: user._rev,
+  tenantId: user.tenantId,
+  email: user.email,
+  userId: user.userId,
+  firstName: user.firstName,
+  lastName: user.lastName,
+  roles: user.roles,
+  admin: user.admin ? { global: user.admin.global } : undefined,
+  builder: user.builder
+    ? {
+        global: user.builder.global,
+        apps: user.builder.apps,
+        creator: user.builder.creator,
+      }
+    : undefined,
+  status: user.status,
+  createdAt: user.createdAt,
+  updatedAt: user.updatedAt,
+  userGroups: user.userGroups,
+  budibaseAccess: user.budibaseAccess,
+  accountPortalAccess: user.accountPortalAccess,
+  scimInfo: user.scimInfo ? { isSync: user.scimInfo.isSync } : undefined,
+})
+
+const sanitizeSearchResponse = ({
+  response,
+  canViewUsers,
+}: {
+  response: FullSearchUsersResponse
+  canViewUsers: boolean
+}): SearchUsersResponse => {
+  return {
+    ...response,
+    data: canViewUsers
+      ? response.data.map(projectSearchUser)
+      : stripUsers(response.data),
+  }
+}
+
 export const save = async (ctx: UserCtx<UnsavedUser, SaveUserResponse>) => {
   try {
     const currentUserId = ctx.user?._id
@@ -96,9 +141,12 @@ export const save = async (ctx: UserCtx<UnsavedUser, SaveUserResponse>) => {
       }
     }
 
-    const user = await userSdk.db.save(requestUser, {
-      currentUserId,
-      skipPasswordRegexValidation: requestUser.forceResetPassword === true,
+    const user = await userSdk.save({
+      user: requestUser,
+      options: {
+        currentUserId,
+        skipPasswordRegexValidation: requestUser.forceResetPassword === true,
+      },
     })
 
     ctx.body = {
@@ -197,7 +245,21 @@ const bulkCreate = async (users: User[], groupIds: string[]) => {
       "Max limit for upload is 1000 users. Please reduce file size and try again."
     )
   }
-  return await userSdk.db.bulkCreate(users, groupIds)
+  const userGroups = await userSdk.getInitialUserGroups({
+    userGroups: groupIds,
+  })
+  const changes = await userSdk.validateGroupChanges({
+    userGroups,
+    isDefaultAssignment: !groupIds?.length,
+  })
+  const created = await userSdk.db.bulkCreate(users, userGroups, {
+    assignDefaultGroup: false,
+  })
+  await userSdk.recordGroupChanges({
+    changes,
+    userIds: created.successful.map(user => user._id!),
+  })
+  return created
 }
 
 export const bulkUpdate = async (
@@ -353,14 +415,14 @@ export const search = async (
     let response = hasWorkspaceId
       ? await searchWorkspaceUsers(body)
       : await searchGroupUsers(body)
-    if (!users.hasBuilderPermissions(ctx.user)) {
-      response.data = stripUsers(response.data)
-    }
-    ctx.body = response
+    ctx.body = sanitizeSearchResponse({
+      response,
+      canViewUsers: users.hasBuilderPermissions(ctx.user),
+    })
     return
   }
 
-  let response: SearchUsersResponse = { data: [] }
+  let response: FullSearchUsersResponse = { data: [] }
 
   if (body.paginate === false) {
     response.data = await userSdk.db.getUsersByAppAccess({
@@ -382,11 +444,10 @@ export const search = async (
     }
   }
 
-  if (!users.hasBuilderPermissions(ctx.user)) {
-    response.data = stripUsers(response.data)
-  }
-
-  ctx.body = response
+  ctx.body = sanitizeSearchResponse({
+    response,
+    canViewUsers: users.hasBuilderPermissions(ctx.user),
+  })
 }
 
 const DEFAULT_USER_LIMIT = 8
@@ -398,7 +459,7 @@ const filterAndPaginateUsers = ({
 }: {
   userList: User[]
   body: SearchUsersRequest
-}): SearchUsersResponse => {
+}): FullSearchUsersResponse => {
   const query = body.query
   const limit = body.limit ?? DEFAULT_USER_LIMIT
   let filtered = userList
@@ -448,7 +509,7 @@ const filterAndPaginateUsers = ({
 
 const searchGroupUsers = async (
   body: SearchUsersRequest
-): Promise<SearchUsersResponse> => {
+): Promise<FullSearchUsersResponse> => {
   const groupIds = [...new Set(body.groupIds || [])]
   const userIds = await proDb.groups.getUserIdsFromGroups(groupIds)
   const groupUsers = userIds.length ? await userSdk.db.bulkGet(userIds) : []
@@ -495,7 +556,7 @@ const getGlobalPermissionUsers = async () => {
 
 const searchWorkspaceUsers = async (
   body: SearchUsersRequest
-): Promise<SearchUsersResponse> => {
+): Promise<FullSearchUsersResponse> => {
   const workspaceId = body.workspaceId
   if (!workspaceId) {
     return { data: [], hasNextPage: false }
@@ -761,6 +822,9 @@ export const addWorkspaceIdToInvite = async (
   ctx: UserCtx<void, UpdateInviteResponse, { code: string; role: string }>
 ) => {
   const { code, role } = ctx.params
+  if (role === "CREATOR" && !users.isAdmin(ctx.user)) {
+    ctx.throw(403, "Only global admins can assign creator permissions")
+  }
 
   const workspaceId = await backendCoreUtils.getWorkspaceIdFromCtx(ctx)
   if (!workspaceId) {
@@ -839,7 +903,7 @@ export const inviteAccept = async (
             ...users.deriveUserFieldsFromInvite(info),
           }
 
-          const saved = await userSdk.db.save(request)
+          const saved = await userSdk.save({ user: request })
           await events.user.inviteAccepted(saved)
           return saved
         })
@@ -893,6 +957,9 @@ async function handleUserWorkspacePermission(
   userId: string,
   role: string | undefined
 ) {
+  if (role === "CREATOR" && !users.isAdmin(ctx.user)) {
+    ctx.throw(403, "Only global admins can assign creator permissions")
+  }
   const { _rev } = ctx.request.body
   if (!_rev) {
     ctx.throw(400, "rev is required")

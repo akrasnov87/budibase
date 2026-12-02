@@ -10,6 +10,7 @@ import {
   ToolAction,
   ToolType,
   type RowToolAction,
+  type ViewV2,
   PermissionLevel,
   PermissionType,
   ToolExecutionPrincipal,
@@ -22,11 +23,17 @@ import {
   PROTECTED_EXTERNAL_COLUMNS,
   PROTECTED_INTERNAL_COLUMNS,
   helpers,
+  isViewId,
+  getTableIdFromViewId,
   utils,
 } from "@budibase/shared-core"
 import sdk from "../../../sdk"
 import type { BudibaseToolDefinition } from "."
-import { getAgentTableFields, sanitizeAgentRow } from "./tableScope"
+import {
+  getAgentTableFields,
+  getAgentTableSchema,
+  sanitizeAgentRow,
+} from "./tableScope"
 import { validateTimeOnlyField } from "../../../sdk/workspace/rows/validateTimeOnlyField"
 
 const PLAIN_TEXT_WARNING =
@@ -179,6 +186,19 @@ const getWritableFields = (
     .map(([name, schema]) => ({ name, schema }))
 }
 
+const getSearchableFields = (
+  tableSchema: TableSchema,
+  tableSourceType: TableSourceType
+): TableSchemaField[] => {
+  const protectedColumns = getProtectedColumns(tableSourceType)
+  return Object.entries(getAgentTableSchema(tableSchema))
+    .filter(([name]) => !protectedColumns.has(name))
+    .sort(
+      ([, a], [, b]) => Number(isReadOnlyField(b)) - Number(isReadOnlyField(a))
+    )
+    .map(([name, schema]) => ({ name, schema }))
+}
+
 const buildSchemaSummary = (fields: TableSchemaField[]) => {
   if (fields.length === 0) {
     return ""
@@ -187,7 +207,7 @@ const buildSchemaSummary = (fields: TableSchemaField[]) => {
   const limited = summaries.slice(0, MAX_SCHEMA_FIELDS)
   const remaining = summaries.length - limited.length
   if (remaining > 0) {
-    limited.push(`... +${remaining} more (use get_table for full schema)`)
+    limited.push(`... +${remaining} more`)
   }
   return limited.join(", ")
 }
@@ -434,7 +454,8 @@ const ROW_TOOL: Record<RowToolAction, RowTool> = {
     }),
     execute: async (tableId, { limit, bookmark }, fields) => {
       const searchParams: RowSearchParams = {
-        tableId,
+        tableId: isViewId(tableId) ? getTableIdFromViewId(tableId) : tableId,
+        viewId: isViewId(tableId) ? tableId : undefined,
         query: {},
         limit: limit ?? undefined,
         bookmark: bookmark ?? undefined,
@@ -482,7 +503,11 @@ const ROW_TOOL: Record<RowToolAction, RowTool> = {
         ),
     }),
     execute: async (tableId, { rowId, rowRev, data }) => {
-      const existingRow = await sdk.rows.find(tableId, rowId)
+      let existingRow = await sdk.rows.find(tableId, rowId)
+      if (isViewId(tableId)) {
+        // Check view membership before loading fields needed to preserve the row.
+        existingRow = await sdk.rows.find(getTableIdFromViewId(tableId), rowId)
+      }
       const rowData = { ...existingRow, ...data, _id: rowId, _rev: rowRev }
       const { row } = await sdk.rows.save(tableId, rowData, undefined)
       return { row }
@@ -492,7 +517,6 @@ const ROW_TOOL: Record<RowToolAction, RowTool> = {
     description:
       "Search for rows in a table based on criteria. " +
       "IMPORTANT: You can ONLY filter on fields that exist in the table schema. " +
-      "Use get_table or list_tables first to see available field names. " +
       "Searching on non-existent fields will fail.",
     inputSchema: z.object({
       query: z
@@ -518,7 +542,8 @@ const ROW_TOOL: Record<RowToolAction, RowTool> = {
         }
       }
       const searchParams: RowSearchParams = {
-        tableId,
+        tableId: isViewId(tableId) ? getTableIdFromViewId(tableId) : tableId,
+        viewId: isViewId(tableId) ? tableId : undefined,
         query: (resolvedQuery as Record<string, any>) || {},
         limit: limit ?? undefined,
         fields,
@@ -550,14 +575,36 @@ const getRequesterRedactedDescription = (action: string) =>
   `${formatActionLabel(action)} on the configured resource. Resource metadata is restricted. Do not infer its schema or substitute another resource if this tool is denied.`
 
 const buildCollisionSafeToolName = (tableId: string, action: string) => {
-  const sanitizedTableId = tableId.replace(/[^A-Za-z0-9_-]/g, "_")
+  const sanitisedTableId = tableId.replace(/[^A-Za-z0-9_-]/g, "_")
   const tableIdHash = createHash("sha256")
     .update(tableId)
     .digest("hex")
     .substring(0, TOOL_NAME_HASH_LENGTH)
   const suffix = `_${tableIdHash}_${action}`
   const tableIdLength = MAX_TOOL_NAME_LENGTH - suffix.length
-  return `${sanitizedTableId.substring(0, tableIdLength)}${suffix}`
+  return `${sanitisedTableId.substring(0, tableIdLength)}${suffix}`
+}
+
+export const getRowToolNames = (tableId: string): Record<string, string> => {
+  const sanitisedTableId = tableId.replace(/[^A-Za-z0-9_-]/g, "_")
+  const truncatedToolNames = Object.fromEntries(
+    Object.keys(ROW_TOOL).map(action => [
+      action,
+      `${sanitisedTableId}_${action}`.substring(0, MAX_TOOL_NAME_LENGTH),
+    ])
+  )
+  const hasToolNameCollision =
+    new Set(Object.values(truncatedToolNames)).size !==
+    Object.keys(truncatedToolNames).length
+  if (!hasToolNameCollision) {
+    return truncatedToolNames
+  }
+  return Object.fromEntries(
+    Object.keys(ROW_TOOL).map(action => [
+      action,
+      buildCollisionSafeToolName(tableId, action),
+    ])
+  )
 }
 
 export const createRowTools = ({
@@ -568,6 +615,7 @@ export const createRowTools = ({
   primaryDisplay,
   sourceLabel,
   sourceIconType,
+  view,
 }: {
   tableId: string
   tableName: string
@@ -576,6 +624,7 @@ export const createRowTools = ({
   primaryDisplay?: string
   sourceLabel?: string
   sourceIconType?: string
+  view?: ViewV2
 }): BudibaseToolDefinition[] => {
   const isExternal = tableSourceType === TableSourceType.EXTERNAL
   const resolvedSourceType = isExternal
@@ -584,7 +633,14 @@ export const createRowTools = ({
   const resolvedSourceLabel =
     sourceLabel || (isExternal ? "External" : "Budibase")
 
-  const writableFields = getWritableFields(tableSchema, tableSourceType).map(
+  const writableSchema = view
+    ? Object.fromEntries(
+        Object.entries(tableSchema).filter(
+          ([name]) => !view.schema?.[name]?.readonly
+        )
+      )
+    : tableSchema
+  const writableFields = getWritableFields(writableSchema, tableSourceType).map(
     field => ({ ...field, isPrimaryDisplay: field.name === primaryDisplay })
   )
   const schemaSummary = buildSchemaSummary(writableFields)
@@ -594,24 +650,16 @@ export const createRowTools = ({
     true
   )
   const updateDataSchema = buildRowDataSchema(writableFields, schemaSummary)
-  const searchInputSchema = buildSearchInputSchema(schemaSummary)
-  const fields = getAgentTableFields(tableSchema)
-  const sanitizedTableId = tableId.replace(/[^A-Za-z0-9_-]/g, "_")
-  const truncatedToolNames = new Map(
-    ROW_TOOL_ACTIONS.map(action => [
-      action,
-      `${sanitizedTableId}_${action}`.substring(0, MAX_TOOL_NAME_LENGTH),
-    ])
+  const searchInputSchema = buildSearchInputSchema(
+    buildSchemaSummary(getSearchableFields(tableSchema, tableSourceType))
   )
-  const hasToolNameCollision =
-    new Set(truncatedToolNames.values()).size !== truncatedToolNames.size
+  const toolNames = getRowToolNames(tableId)
+  const fields = getAgentTableFields(tableSchema)
 
   return ROW_TOOL_ACTIONS.map(action => {
     const def = ROW_TOOL[action]
     const description = `${formatActionLabel(action)} in "${tableName}". ${def.description}`
-    const toolName = hasToolNameCollision
-      ? buildCollisionSafeToolName(tableId, action)
-      : truncatedToolNames.get(action)!
+    const toolName = toolNames[action]
     const isWrite =
       action === ToolAction.CREATE_ROW || action === ToolAction.UPDATE_ROW
     let inputSchema = def.inputSchema
@@ -626,11 +674,38 @@ export const createRowTools = ({
     } else if (action === ToolAction.SEARCH_ROWS) {
       inputSchema = searchInputSchema
     }
-    const execute = async (input: Parameters<typeof def.execute>[1]) =>
-      sanitizeRowToolResult(
+    const execute = async (input: Parameters<typeof def.execute>[1]) => {
+      if (view && isWrite) {
+        const allowedFields = new Set(writableFields.map(field => field.name))
+        for (const name of Object.keys(input.data || {})) {
+          if (!allowedFields.has(name)) {
+            throw new Error(`Field "${name}" is not writable in this view`)
+          }
+        }
+      }
+      if (view && input.sort && !fields.includes(input.sort.column)) {
+        throw new Error("Sort column is not visible in this view")
+      }
+      const result = sanitizeRowToolResult(
         await def.execute(tableId, input, fields),
         tableSchema
       )
+      if (!view) {
+        return result
+      }
+      const allowedFields = new Set([...fields, "_id", "_rev"])
+      const restrictRow = (row: Row): Row =>
+        Object.fromEntries(
+          Object.entries(row).filter(([name]) => allowedFields.has(name))
+        )
+      if ("row" in result) {
+        return { ...result, row: restrictRow(result.row) }
+      }
+      if ("rows" in result) {
+        return { ...result, rows: result.rows.map(restrictRow) }
+      }
+      return result
+    }
     const executeRequesterRedacted = async (
       input: Parameters<typeof def.execute>[1]
     ): Promise<RowToolResult | RedactedWriteResult> => {
@@ -640,6 +715,7 @@ export const createRowTools = ({
     return {
       name: toolName,
       readableName: `${tableName}.${action}`,
+      resourceName: tableName,
       tableId,
       sourceId: tableId,
       sourceType: resolvedSourceType,

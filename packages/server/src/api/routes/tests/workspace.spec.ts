@@ -1,5 +1,5 @@
 import { DEFAULT_TABLES } from "../../../db/defaultData/datasource_bb_default"
-import { USERS_TABLE_SCHEMA } from "../../../constants"
+import { ObjectStoreBuckets, USERS_TABLE_SCHEMA } from "../../../constants"
 import { setEnv, withEnv } from "../../../environment"
 
 import {
@@ -11,6 +11,7 @@ import {
   roles,
 } from "@budibase/backend-core"
 import { mocks, structures } from "@budibase/backend-core/tests"
+import { quotas } from "@budibase/pro"
 import { encodeJSBinding } from "@budibase/string-templates"
 import {
   type Workspace,
@@ -19,9 +20,11 @@ import {
   DocumentType,
   Feature,
   PermissionLevel,
+  QuotaUsageType,
   RowValue,
   Screen,
   SEPARATOR,
+  StaticQuotaName,
   Theme,
   WorkspaceApp,
 } from "@budibase/types"
@@ -42,6 +45,18 @@ import {
 } from "../../../tests/utilities/structures"
 import * as setup from "./utilities"
 import { checkBuilderEndpoint } from "./utilities/TestFunctions"
+
+jest.mock("@budibase/pro", () => {
+  const actual =
+    jest.requireActual<typeof import("@budibase/pro")>("@budibase/pro")
+  return {
+    ...actual,
+    quotas: {
+      ...actual.quotas,
+      removeApp: jest.fn(actual.quotas.removeApp),
+    },
+  }
+})
 
 const generateAppName = () => {
   return structures.generator.word({ length: 10 })
@@ -358,6 +373,29 @@ describe("/applications", () => {
 
         const tables = await config.api.table.fetch()
         expect(tables.length).toEqual(1)
+      })
+    })
+
+    it("ignores a client supplied file path when creating an app", async () => {
+      const response = await config.api.workspace.request
+        .post("/api/applications")
+        .set(await config.api.workspace.getHeaders())
+        .send({
+          name: generateAppName(),
+          file: {
+            path: path.resolve(__dirname, "data", "old-app.txt"),
+          },
+        })
+        .expect(200)
+
+      const newApp = response.body as Workspace
+      expect(events.app.fileImported).not.toHaveBeenCalled()
+
+      await config.withApp(newApp, async () => {
+        const definition = await config.api.workspace.getDefinition(
+          newApp.appId
+        )
+        expect(definition.screens).toHaveLength(0)
       })
     })
 
@@ -1020,14 +1058,40 @@ describe("/applications", () => {
       }
     )
 
-    it("should retrieve all the screens for builder calls", async () => {
-      await config.api.screen.save(basicScreen())
-      await config.api.screen.save(basicScreen())
-      await config.api.screen.save(basicScreen())
+    it("should retrieve full screens when no screen is requested", async () => {
+      const screen = basicScreen()
+      screen.props._children = [basicScreen().props]
+      const savedScreen = await config.api.screen.save(screen)
 
       const res = await config.api.workspace.getAppPackage(workspace.appId)
 
-      expect(res.screens).toHaveLength(3) // 3 created screens
+      expect(res.screens).toContainEqual(
+        expect.objectContaining({
+          _id: savedScreen._id,
+          props: savedScreen.props,
+        })
+      )
+    })
+
+    it("should omit revisions from truncated builder screens", async () => {
+      const currentScreen = await config.api.screen.save(basicScreen("/one"))
+      const otherScreen = await config.api.screen.save(basicScreen("/two"))
+
+      const res = await config.api.workspace.getAppPackage(workspace.appId, {
+        query: { screenId: currentScreen._id },
+      })
+
+      const fetchedCurrentScreen = res.screens.find(
+        screen => screen._id === currentScreen._id
+      )
+      const fetchedOtherScreen = res.screens.find(
+        screen => screen._id === otherScreen._id
+      )
+
+      expect(fetchedCurrentScreen?._rev).toEqual(currentScreen._rev)
+      expect(fetchedCurrentScreen?.props).toEqual(currentScreen.props)
+      expect(fetchedOtherScreen?._rev).toBeUndefined()
+      expect(fetchedOtherScreen?.props._children).toEqual([])
     })
 
     it("should retrieve all the screens for public calls", async () => {
@@ -1631,10 +1695,28 @@ describe("/applications", () => {
           enabled: true,
           algorithm: "HS256",
           key: "super-secret",
+          audience: "budibase-example",
         },
       })
 
       expect(updatedApp.embedSSO?.enabled).toBe(true)
+      expect(updatedApp.embedSSO?.audience).toBe("budibase-example")
+    })
+
+    it("rejects enabling embed SSO without an audience", async () => {
+      mocks.licenses.useEmbedAuth()
+
+      await config.api.workspace.update(
+        workspace.appId,
+        {
+          embedSSO: {
+            enabled: true,
+            algorithm: "HS256",
+            key: "super-secret",
+          },
+        },
+        { status: 400 }
+      )
     })
   })
 
@@ -2031,6 +2113,137 @@ describe("/applications", () => {
       )
 
       expect(events.app.deleted).not.toHaveBeenCalled()
+    })
+
+    it("should reject delete when APP_ID header conflicts with a percent-encoded path appId", async () => {
+      const secondWorkspace = await config.api.workspace.create({
+        name: generateAppName(),
+      })
+
+      await config.withHeaders(
+        { [Header.WORKSPACE_ID]: workspace.appId },
+        async () => {
+          await config.api.workspace.delete(
+            `%61${secondWorkspace.appId.slice(1)}`,
+            {
+              status: 403,
+              body: { message: "App id conflict" },
+            }
+          )
+        }
+      )
+
+      expect(events.app.deleted).not.toHaveBeenCalled()
+    })
+
+    it("should delete the shared Actions database when the workspace is fully deleted", async () => {
+      await objectStore.createBucketIfNotExists(
+        objectStore.ObjectStore(),
+        ObjectStoreBuckets.APPS
+      )
+      const actionsDbName = events.platformActions.getActionsDbName(
+        config.getProdWorkspaceId()
+      )
+      try {
+        await db.getDB(actionsDbName).put({ _id: "test_doc" })
+        expect(await db.dbExists(actionsDbName)).toBe(true)
+
+        nock("http://localhost:10000")
+          .delete(`/api/global/roles/${workspace.appId}`)
+          .reply(200, {})
+
+        await config.api.workspace.delete(workspace.appId)
+
+        expect(await db.dbExists(actionsDbName)).toBe(false)
+      } finally {
+        if (await db.dbExists(actionsDbName)) {
+          await db.getDB(actionsDbName, { skip_setup: true }).destroy()
+        }
+      }
+    })
+
+    it.each(["workspace", "actions"])(
+      "updates deletion lifecycle only after workspace deletion when %s cleanup fails",
+      async failingDatabase => {
+        const actionsDbName = events.platformActions.getActionsDbName(
+          config.getProdWorkspaceId()
+        )
+        await db.getDB(actionsDbName).put({ _id: "test_doc" })
+        const failedDbName =
+          failingDatabase === "workspace"
+            ? config.getDevWorkspaceId()
+            : actionsDbName
+        nock(db.getCouchInfo().url, { allowUnmocked: true })
+          .persist()
+          .delete(`/${failedDbName}`)
+          .reply(500, {
+            error: "internal_server_error",
+            reason: "Cleanup failed",
+          })
+
+        try {
+          await config.api.workspace.delete(workspace.appId, { status: 500 })
+
+          const usage = await config.doInTenant(() =>
+            quotas.getCurrentUsageValues(
+              QuotaUsageType.STATIC,
+              StaticQuotaName.WORKSPACES
+            )
+          )
+          const workspaceDeleted = failingDatabase === "actions"
+          expect(usage.total).toBe(workspaceDeleted ? 0 : 1)
+          expect(events.app.deleted).toHaveBeenCalledTimes(
+            workspaceDeleted ? 1 : 0
+          )
+        } finally {
+          nock.cleanAll()
+          await db.getDB(actionsDbName, { skip_setup: true }).destroy()
+        }
+      }
+    )
+
+    it.each(["quota", "event"])(
+      "cleans up Actions when the deletion %s update fails",
+      async failingUpdate => {
+        const actionsDbName = events.platformActions.getActionsDbName(
+          config.getProdWorkspaceId()
+        )
+        try {
+          await db.getDB(actionsDbName).put({ _id: "test_doc" })
+          const error = new Error("Lifecycle update failed")
+          if (failingUpdate === "quota") {
+            jest.mocked(quotas.removeApp).mockRejectedValueOnce(error)
+          } else {
+            jest.mocked(events.app.deleted).mockRejectedValueOnce(error)
+          }
+
+          await config.api.workspace.delete(workspace.appId, { status: 500 })
+
+          expect(await db.dbExists(config.getDevWorkspaceId())).toBe(false)
+          expect(await db.dbExists(actionsDbName)).toBe(false)
+        } finally {
+          if (await db.dbExists(actionsDbName)) {
+            await db.getDB(actionsDbName, { skip_setup: true }).destroy()
+          }
+        }
+      }
+    )
+
+    it("should not delete the shared Actions database on unpublish", async () => {
+      const actionsDbName = events.platformActions.getActionsDbName(
+        config.getProdWorkspaceId()
+      )
+      try {
+        await db.getDB(actionsDbName).put({ _id: "test_doc" })
+
+        await config.api.workspace.unpublish(config.getDevWorkspaceId())
+
+        expect(await db.dbExists(actionsDbName)).toBe(true)
+      } finally {
+        if (await db.dbExists(actionsDbName)) {
+          await db.getDB(actionsDbName, { skip_setup: true }).destroy()
+        }
+      }
     })
   })
 
