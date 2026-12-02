@@ -90,7 +90,7 @@ start_litellm_postgres() {
 
     if ! litellm_cluster_exists "${data_dir}"; then
         echo "Initializing LiteLLM postgres data directory at ${data_dir}..."
-        su postgres -s /bin/bash -c "\"${initdb_bin}\" -D \"${data_dir}\" --auth-local=trust --auth-host=scram-sha-256"
+        su postgres -s /bin/bash -c "\"${initdb_bin}\" -D \"${data_dir}\" --auth-local=trust --auth-host=scram-sha-256 --encoding=UTF8"
     fi
 
     local postgres_config="${data_dir}/postgresql.conf"

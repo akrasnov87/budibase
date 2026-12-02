@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.0] - 02.12.2026
+
+Created:
+
+* обновление с главной ветки 3.50.0 -> 4.3.0 (upstream v4.3.0);
+* `yarn build:docker:single:my <version>` теперь требует версию: она пишется в `lerna.json` и используется как тег образа;
+* при любом сбое в `scripts/build-single-image.sh` (включая docker build) сборка завершается с ошибкой.
+
+Fixed:
+
+* LiteLLM Postgres инициализируется с кодировкой UTF8 (`initdb --encoding=UTF8`): устранён crash-loop LiteLLM на базах SQL_ASCII (BerriAI/litellm#52247);
+* удалены русская локализация (`budibase-locales`, `DEFAULT_LOCALE`) и Filer API (`/api/filer/*`);
+* исправлены ошибки типизации после мёрджа: elasticsearch `_include2source`, `supportEmail`/`friendMode` в environment store, `i18n` в license.ts.
+
 ## [3.34.11] - 30.03.2025
 
 Created:
