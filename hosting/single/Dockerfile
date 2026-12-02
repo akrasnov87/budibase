@@ -124,6 +124,8 @@ COPY hosting/single/redis.conf /etc/redis/redis.conf
 WORKDIR /
 COPY hosting/single/runner.sh .
 RUN chmod +x ./runner.sh
+COPY hosting/single/start-litellm.sh .
+RUN chmod +x ./start-litellm.sh
 COPY hosting/single/healthcheck.sh .
 RUN chmod +x ./healthcheck.sh
 RUN /opt/venv/litellm/bin/pip install -i https://mirrors.aliyun.com/pypi/simple/ --default-timeout=100 prisma

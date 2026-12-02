@@ -592,9 +592,9 @@ else
         LITELLM_CONFIG_PATH="${DATA_DIR}/litellm/config.yaml"
     fi
 
-    pm2 start /opt/venv/litellm/bin/litellm \
+    pm2 start /start-litellm.sh \
       --name litellm \
-      --interpreter /opt/venv/litellm/bin/python \
+      --interpreter bash \
       --restart-delay 5000 \
       --time \
       -- -c "${LITELLM_CONFIG_PATH}"

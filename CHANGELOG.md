@@ -16,6 +16,7 @@ Created:
 Fixed:
 
 * LiteLLM Postgres инициализируется с кодировкой UTF8 (`initdb --encoding=UTF8`): устранён crash-loop LiteLLM на базах SQL_ASCII (BerriAI/litellm#52247);
+* LiteLLM запускается через обёртку `start-litellm.sh` без pm2-переменных `NODE_CHANNEL_FD`/`NODE_CHANNEL_SERIALIZATION_MODE`: устранён crash-loop Prisma CLI (libuv assertion `uv__io_poll` в дочернем node);
 * удалены русская локализация (`budibase-locales`, `DEFAULT_LOCALE`) и Filer API (`/api/filer/*`);
 * исправлены ошибки типизации после мёрджа: elasticsearch `_include2source`, `supportEmail`/`friendMode` в environment store, `i18n` в license.ts.
 
