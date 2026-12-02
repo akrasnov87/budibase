@@ -1,5 +1,4 @@
 const jwa = require("jwa")
-const i18n = require("i18n")
 
 const { createSecretKey } = require("crypto")
 var secretOrPublicKey = createSecretKey(Buffer.from("testsecret"))
@@ -110,7 +109,8 @@ export async function getOfflineLicenseActivate(
 
     await licensing.offline.activateOfflineLicenseToken(license)
 
-    var readme = i18n.__("worker.src.api.controllers.global.license", "2099")
+    var readme =
+      'Congratulations!!! This is your "Enterprise" license up to 2099 of the year.'
 
     ctx.body = { license, readme }
     ctx.status = 200

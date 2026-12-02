@@ -34,11 +34,6 @@ import { userAgent } from "koa-useragent"
 import { initPro } from "./initPro"
 import { handleScimBody } from "./middleware/handleScimBody"
 
-// @ts-ignore
-import { initJSLocales } from "../../budibase-locales/modules/js"
-
-initJSLocales(env.DEFAULT_LOCALE)
-
 if (coreEnv.ENABLE_SSO_MAINTENANCE_MODE) {
   console.warn(
     "Warning: ENABLE_SSO_MAINTENANCE_MODE is set. It is recommended this flag is disabled if maintenance is not in progress"

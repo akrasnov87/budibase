@@ -49,7 +49,6 @@ import "./workspace"
 import "./workspaceApp"
 import "./workspaceHome"
 import "./workspaceFavourites"
-import "./filer"
 
 export { default as assetRoutes } from "./assets"
 export { default as publicRoutes } from "./public"

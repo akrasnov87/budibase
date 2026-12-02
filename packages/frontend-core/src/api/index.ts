@@ -45,7 +45,6 @@ import { buildEventEndpoints } from "./events"
 import { buildAuditLogEndpoints } from "./auditLogs"
 import { buildLogsEndpoints } from "./logs"
 import { buildMigrationEndpoints } from "./migrations"
-import { buildFilerEndpoints } from "./filer"
 import { buildRowActionEndpoints } from "./rowActions"
 import { buildOAuth2Endpoints } from "./oauth2"
 import { buildAgentEndpoints } from "./agents"
@@ -336,7 +335,6 @@ export const createAPIClient = (config: APIClientConfig = {}): APIClient => {
     ...buildAuditLogEndpoints(API),
     ...buildLogsEndpoints(API),
     ...buildMigrationEndpoints(API),
-    ...buildFilerEndpoints(API),
     ...buildAgentEndpoints(API),
     ...buildAgentTestEndpoints(API),
     ...buildAgentLogEndpoints(API),

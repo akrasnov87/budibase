@@ -174,12 +174,16 @@ export class ElasticSearchIntegration implements IntegrationBase {
   async read(query: { index: string; json: any }) {
     const { index, json } = query
     try {
+      // TODO: добавлена доработка, которая включает в себя возможность вывода дополнительных полей в результате
+      let include2source: any = (json["_include2source"] || []).slice()
+      delete json["_include2source"]
+
       const client = await this.getClient()
       const result = await client.search({
         index: index,
         body: json,
       })
-      
+
       // будет выполнять , если передано свойство _include2source
       if(include2source.length > 0) {
         return result.body.hits.hits.map((item:any) => {

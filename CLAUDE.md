@@ -1,5 +1,26 @@
 # Budibase Agent Guide
 
+## Fork specifics (akrasnov87/budibase)
+
+- This repo is a FORK of Budibase. Remotes: `origin` = github.com/akrasnov87/budibase,
+  `upstream` = github.com/Budibase/budibase. Update from upstream with
+  `git fetch upstream && git merge upstream/master` (merge, NOT rebase, NOT pull on origin).
+- Fork features that MUST be preserved on every upstream merge (elasticsearch
+  `_include2source`, extended login `permissionInfo`, offline license activation,
+  builder groups binding, client component additions, nginx 300s timeouts,
+  single-image docker build, `FRIEND_MODE`/`SUPPORT_EMAIL` env, disabled pre-push
+  hook). Full map, conflict hotspots and post-merge checklist live in the
+  `budibase-fork-update` skill (`.agents/skills/budibase-fork-update/SKILL.md`) —
+  load it before any upstream merge or conflict resolution.
+- Removed fork features (do NOT restore on merge): RU locales
+  (`packages/budibase-locales`, `DEFAULT_LOCALE`) and the Filer API
+  (`EXPLORER_DIR`, `/api/filer/*`).
+- `lerna.json` carries a fixed version (upstream has `"independent"`). The image
+  version is always set explicitly by the build command (see below), which writes
+  it into `lerna.json`.
+- After each release add a RU entry to `CHANGELOG.md` (fork keeps its own
+  changelog above the upstream one).
+
 ## Architecture
 
 - Workspace uses Lerna monorepo with packages in `packages/`
@@ -12,6 +33,13 @@
 ## Build/Test Commands
 
 - Build: `yarn build`
+- Docker single image (release): `yarn build:docker:single:my <version>` — the
+  version argument is REQUIRED (e.g. `yarn build:docker:single:my 4.3.1`); the
+  script writes it into `lerna.json` and tags the image
+  `akrasnov87/budibase:<version>`. Without a version it fails with
+  `Version is required`.
+- Docker single image (local dev): `yarn build:docker:single` — builds
+  `budibase:latest` with `BUDIBASE_VERSION=0.0.0+local`, no version argument.
 - Lint: `yarn lint` (check) or `yarn lint:fix` (fix)
 - Test: `yarn test <filename>` run inside of a packages/\* directory
 - Type check: `yarn check:types`
@@ -158,5 +186,7 @@ Docker is installed and configured with `fuse-overlayfs` storage driver and `ipt
 ### Gotchas
 
 - `lerna` is a devDependency and not globally installed. The `yarn dev` script works because `yarn` resolves local bins, but if running `lerna` directly, use `npx lerna` or `yarn lerna`.
-- The `postinstall` hook runs `husky install` for git hooks. Pre-push hook requires `git-lfs`.
+- The `postinstall` hook runs `husky install` for git hooks. In this fork the
+  `pre-push` hook (lint + git-lfs) is intentionally commented out — do not
+  "fix" it back to the upstream version.
 - Build is required before `yarn dev` for the first time: `yarn build`. Subsequent runs use nodemon for hot-reload of server/worker, but changes to shared packages (types, shared-core, backend-core) may require a rebuild.

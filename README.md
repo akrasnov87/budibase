@@ -241,24 +241,32 @@ yarn build (или `DISABLE_V8_COMPILE_CACHE=1 NODE_OPTIONS=--max-old-space-size
 
 <pre>
 git remote add upstream https://github.com/Budibase/budibase.git
-git pull upstream master
-# или можно указать номер версии
-git pull upstream v3.50.0
+git fetch upstream
+# merge, а не pull/rebase (история форка построена из merge-коммитов)
+git merge upstream/master
+# или можно указать номер версии (тег)
+git merge upstream/v4.3.0
 </pre>
+
+При конфликтах разбирать по карте форка — скилл `budibase-fork-update`
+(`.agents/skills/budibase-fork-update/SKILL.md`): список фирменных изменений,
+зоны конфликтов и чек-лист верификации.
 
 Возможно понадобиться выполнить:
 <pre>
 git rm packages/pro
-git rm packages/account-portal
 </pre>
 
 ## Сборка
 
-В корне проекта выполнить:
+В корне проекта выполнить (версия обязательно передаётся — она пишется в
+`lerna.json` и становится тегом образа `akrasnov87/budibase:<version>`):
 
-`yarn build:docker:single:my`
+`yarn build:docker:single:my 4.3.1`
 
-Либо вручную вызвать скрипт `./scripts/build-single-image.sh my`.
+Либо вручную вызвать скрипт `./scripts/build-single-image.sh --my 4.3.1`.
+
+Без версии скрипт завершается с ошибкой `Version is required`.
 
 __Примечание__: 
 * перед сборкой лучше удалить папку `.nx`;

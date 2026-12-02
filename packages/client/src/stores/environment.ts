@@ -10,6 +10,8 @@ interface EnvironmentState extends GetEnvironmentResponse {
 const initialState: EnvironmentState = {
   multiTenancy: false,
   offlineMode: false,
+  supportEmail: "",
+  friendMode: false,
   cloud: false,
   disableAccountPortal: false,
   isDev: false,

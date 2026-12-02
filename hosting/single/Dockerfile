@@ -30,7 +30,6 @@ RUN yarn install
 RUN --mount=type=cache,target=/tmp/.yarn-cache/${TARGETPLATFORM} YARN_CACHE_FOLDER=/tmp/.yarn-cache/${TARGETPLATFORM} yarn install --production --frozen-lockfile
 
 # copy the actual code
-COPY packages/budibase-locales/locales locales
 COPY packages/server/dist packages/server/dist
 COPY packages/server/pm2.config.js packages/server/pm2.config.js
 COPY packages/server/client packages/server/client
@@ -142,7 +141,6 @@ COPY hosting/letsencrypt /app/letsencrypt
 RUN chmod +x /app/letsencrypt/certificate-request.sh /app/letsencrypt/certificate-renew.sh
 
 COPY --from=build /app/node_modules /node_modules
-COPY --from=build /app/locales /app/locales
 COPY --from=build /app/package.json /package.json
 COPY --from=build /app/packages/server /app
 COPY --from=build /app/packages/worker /worker

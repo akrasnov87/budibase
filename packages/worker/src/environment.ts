@@ -24,8 +24,6 @@ function parseIntSafe(number: any) {
 }
 
 const environment = {
-  // features
-  DEFAULT_LOCALE: process.env.DEFAULT_LOCALE,
   // auth
   MINIO_ACCESS_KEY: process.env.MINIO_ACCESS_KEY,
   MINIO_SECRET_KEY: process.env.MINIO_SECRET_KEY,

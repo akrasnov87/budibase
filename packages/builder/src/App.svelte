@@ -1,10 +1,4 @@
 <script>
-  window.BB = {}
-  window.BB.lang = "ru"
-
-  import { initSvelteLocales } from "../../budibase-locales/modules/svelte"
-  initSvelteLocales()
-
   import { Router } from "@roxi/routify"
   import { routes } from "../.routify/routes"
   import { NotificationDisplay, BannerDisplay, Context } from "@budibase/bbui"

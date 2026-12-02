@@ -3,7 +3,6 @@
 !/scripts/
 /packages/*/node_modules
 packages/server/scripts/
-!packages/budibase-locales/locales
 !packages/server/scripts/integrations/oracle
 !nx.json
 !/hosting/single/
@@ -15,4 +14,3 @@ packages/server/scripts/
 !yarn.lock
 !lerna.json
 !.yarnrc
-!locales
